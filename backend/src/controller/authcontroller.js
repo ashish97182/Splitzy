@@ -2,6 +2,7 @@ import bcrypt from "bcrypt";
 import jwt from "jsonwebtoken";
 import { randomUUID } from "node:crypto";
 import prisma from "../config/db.js";
+import { generateResetToken, hashResetToken } from "../utils/passwordReset.js";
 
 import {
   hashRefreshToken,
@@ -12,6 +13,7 @@ import {
 import {
   isEmailConfigured,
   sendRegisteredEmail,
+  sendPasswordResetEmail,
 } from "../../services/mail/email.service.js";
 // ----------------------------------------------------
 // POST /api/auth/register
@@ -413,6 +415,177 @@ export const logoutAllDevices = async (req, res) => {
 
     return res.status(500).json({
       error: "Internal server error.",
+    });
+  }
+};
+//----------------------------------------------------
+// POST /api/auth/reset-password
+// ---------------------------------------------------
+export const forgotPassword = async (req, res) => {
+  try {
+    const { email } = req.body;
+
+    if (!email || typeof email !== "string") {
+      return res.status(400).json({
+        error: "Email is required.",
+      });
+    }
+
+    const normalizedEmail = email.trim().toLowerCase();
+
+    const user = await prisma.users.findUnique({
+      where: {
+        email: normalizedEmail,
+      },
+    });
+
+    const message =
+      "If an account exists with this email, a reset link will be sent.";
+
+    if (!user) {
+      return res.status(200).json({ message });
+    }
+
+    // Generate token
+    const { token, tokenHash } = generateResetToken();
+
+    // Remove previous reset tokens
+    await prisma.password_reset_tokens.deleteMany({
+      where: {
+        userId: user.id,
+      },
+    });
+
+    // Save hashed token
+    await prisma.password_reset_tokens.create({
+      data: {
+        userId: user.id,
+        tokenHash,
+        expiresAt: new Date(Date.now() + 15 * 60 * 1000),
+      },
+    });
+
+    const resetLink = `${process.env.FRONTEND_URL}/reset-password/${token}`;
+
+    // Use your existing email sending utility here.
+    await sendPasswordResetEmail(user.email, resetLink);
+
+    return res.status(200).json({ message });
+  } catch (error) {
+    console.error("Forgot password error:", error);
+
+    return res.status(500).json({
+      error: "Unable to process password reset.",
+    });
+  }
+};
+
+
+// POST /api/auth/reset-password/:token
+
+export const resetPassword = async (req, res) => {
+  try {
+    const { token } = req.params;
+    const { password, confirmPassword } = req.body;
+
+    if (!token || !password || !confirmPassword) {
+      return res.status(400).json({
+        error: "Token, password and confirm password are required.",
+      });
+    }
+
+    if (password !== confirmPassword) {
+      return res.status(400).json({
+        error: "Passwords do not match.",
+      });
+    }
+
+    if (password.length < 8) {
+      return res.status(400).json({
+        error: "Password must be at least 8 characters long.",
+      });
+    }
+
+    if (Buffer.byteLength(password, "utf8") > 72) {
+      return res.status(400).json({
+        error: "Password must not exceed 72 UTF-8 bytes.",
+      });
+    }
+
+    const tokenHash = hashResetToken(token);
+    const now = new Date();
+
+    const resetRecord = await prisma.password_reset_tokens.findFirst({
+      where: {
+        tokenHash,
+        expiresAt: {
+          gt: now,
+        },
+      },
+    });
+
+    if (!resetRecord) {
+      return res.status(400).json({
+        error: "Invalid or expired password reset link.",
+      });
+    }
+
+    const passwordHash = await bcrypt.hash(password, 10);
+
+    await prisma.$transaction(async (tx) => {
+      const deleted = await tx.password_reset_tokens.deleteMany({
+        where: {
+          id: resetRecord.id,
+          expiresAt: {
+            gt: now,
+          },
+        },
+      });
+
+      if (deleted.count !== 1) {
+        throw new Error("RESET_TOKEN_ALREADY_USED");
+      }
+
+      await tx.users.update({
+        where: {
+          id: resetRecord.userId,
+        },
+        data: {
+          passwordHash,
+        },
+      });
+
+      // Revoke all refresh sessions
+      await tx.refresh_tokens.deleteMany({
+        where: {
+          userId: resetRecord.userId,
+        },
+      });
+
+      // Remove any other reset tokens
+      await tx.password_reset_tokens.deleteMany({
+        where: {
+          userId: resetRecord.userId,
+        },
+      });
+    });
+
+    clearRefreshCookie(res);
+
+    return res.status(200).json({
+      message: "Password reset successfully. Please log in again.",
+    });
+  } catch (error) {
+    if (error.message === "RESET_TOKEN_ALREADY_USED") {
+      return res.status(400).json({
+        error: "Invalid or expired password reset link.",
+      });
+    }
+
+    console.error("Reset password error:", error);
+
+    return res.status(500).json({
+      error: "Unable to reset password.",
     });
   }
 };

@@ -19,10 +19,13 @@ const emailCredentials = [
   process.env.OAUTH_REFRESH_TOKEN,
 ];
 const emailConfigured = emailCredentials.every(Boolean);
-const hasPartialEmailConfiguration = emailCredentials.some(Boolean) && !emailConfigured;
+const hasPartialEmailConfiguration =
+  emailCredentials.some(Boolean) && !emailConfigured;
 
 if (hasPartialEmailConfiguration) {
-  console.warn("Email is disabled because its OAuth configuration is incomplete.");
+  console.warn(
+    "Email is disabled because its OAuth configuration is incomplete.",
+  );
 }
 
 const transporter = emailConfigured
@@ -80,7 +83,12 @@ export async function sendRegisteredEmail(userEmail, name) {
 }
 
 //2 sendgroup invite email
-export async function sendGroupInviteEmail(userEmail, rawName, rawGroupName, rawInviterName) {
+export async function sendGroupInviteEmail(
+  userEmail,
+  rawName,
+  rawGroupName,
+  rawInviterName,
+) {
   const name = escapeHtml(rawName);
   const groupName = escapeHtml(rawGroupName);
   const inviterName = escapeHtml(rawInviterName);
@@ -104,3 +112,39 @@ export async function sendGroupInviteEmail(userEmail, rawName, rawGroupName, raw
 
   return sendEmail(userEmail, subject, text, html);
 }
+//3 reset password email
+export const sendPasswordResetEmail = async (email, resetLink) => {
+  await transporter.sendMail({
+    from: process.env.SMTP_USER,
+    to: email,
+    subject: "Reset Your Splitzy Password",
+    html: `
+      <div style="font-family: Arial; padding: 20px;">
+        <h2>Reset Your Password</h2>
+
+        <p>
+          We received a request to reset your Splitzy password.
+        </p>
+
+        <a
+          href="${resetLink}"
+          style="
+            background: #2563eb;
+            color: white;
+            padding: 12px 20px;
+            text-decoration: none;
+            border-radius: 6px;
+          "
+        >
+          Reset Password
+        </a>
+
+        <p>This link expires in 15 minutes.</p>
+
+        <p>
+          If you didn't request this, you can safely ignore this email.
+        </p>
+      </div>
+    `,
+  });
+};

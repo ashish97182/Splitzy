@@ -6,6 +6,8 @@ import {
   refreshAccessToken,
   logout,
   logoutAllDevices,
+  resetPassword,
+  forgotPassword,
 } from "../controller/authcontroller.js";
 import {protect} from "../middleware/authMiddleware.js";
 import { validateRequest } from "../middleware/validateRequest.js";
@@ -20,7 +22,8 @@ router.post("/login", authRateLimit, validateRequest({ body: loginSchema }), log
 router.post("/logout", logout);
 router.post("/logout-all", protect, logoutAllDevices);
 router.post("/refresh", authRateLimit, refreshAccessToken);
-
+router.post("/forgot-password", authRateLimit, forgotPassword);
+router.post("/reset-password/:token", authRateLimit, resetPassword);
 router.get("/test", protect, (req, res) => {
   res.json({
     success: true,
